@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>災害対応シミュレーター（試作v3・PC用）</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:"Hiragino Sans","Noto Sans JP",sans-serif;margin:0;background:#070d1a;color:#e8eef7;min-width:1180px}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 22px;border-bottom:1px solid #22314d;background:#0a1222}
+header h1{margin:0;font-size:24px}
+header p{margin:3px 0 0;font-size:12px;color:#9fb0c7}
+.clock{font-size:14px;color:#7dd3fc}
+main{display:grid;grid-template-columns:300px 1fr 340px;gap:14px;padding:14px;max-width:1500px;margin:0 auto}
+.panel{background:#0d1628;border:1px solid #22314d;border-radius:14px;padding:16px}
+.panel h2{font-size:16px;margin:0 0 12px}
+.stat{display:flex;justify-content:space-between;font-size:13px;padding:6px 0;border-bottom:1px dotted #2a3a58}
+.bar{height:9px;background:#1c2a44;border-radius:5px;overflow:hidden;margin:4px 0 10px}
+.bar>div{height:100%;background:#c8e64a}
+.bar.blue>div{background:#3b82f6}.bar.orange>div{background:#f59e0b}
+.feed-item{background:#111d33;border:1px solid #263856;border-radius:12px;padding:14px;margin-bottom:12px}
+.meta{font-size:12px;color:#93a7c2}
+.body{font-size:16px;line-height:1.65;margin-top:5px}
+.commands{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+button{padding:13px;border-radius:10px;border:1px solid #35507c;background:#16263f;color:#fff;cursor:pointer;font-size:14px;text-align:left}
+button:hover{background:#1d3355}
+button.primary{background:#2563eb;border-color:#2563eb;text-align:center;font-weight:700}
+button.cost{display:block;font-size:12px;color:#b9c9de;margin-top:4px}
+select{width:100%;padding:9px;margin:4px 0 12px;border-radius:8px;background:#111d33;color:#fff;border:1px solid #35507c}
+label{font-size:13px;color:#c4d2e5}
+.check{display:block;font-size:13px;margin:7px 0;color:#dbe6f4}
+.note{font-size:12px;color:#93a7c2;line-height:1.65}
+.y-post{background:#f7f9fc;color:#17202c;border-radius:12px;padding:12px;margin-bottom:10px}
+.y-post.meta{color:#66758a}
+.y-post.body{font-size:14px}
+.y-head{font-size:18px;font-weight:800;margin-bottom:10px}
+.log{font-size:12px;color:#b9c9de;line-height:1.75}
+.result h3{font-size:14px;margin:14px 0 4px}
+.quiz-q{font-size:16px;line-height:1.65;margin-bottom:10px}
+</style>
+</head>
+<body>
+<header>
+<div>
+<h1>災害対応シミュレーター</h1>
+<p>被災地と安全圏、2つの立場で学ぶ災害情報判断シミュレーション ― 訓練用です。実際の災害時は自治体・気象庁・消防・警察の公式情報を優先してください。</p>
+</div>
+<div class="clock" id="clock">20××/01/01 16:29</div>
+</header>
+<main>
+<section class="panel">
+<h2>自身と家族の状態</h2>
+<div id="stats"></div>
+<p class="note">確認行動には時間と電池を使います。全部確認しようとすると、避難や家族連絡が遅れることがあります。</p>
+</section>
+<section class="panel">
+<h2 style="text-align:center">情報フィード</h2>
+<div id="feed"></div>
+<div id="actions"></div>
+</section>
+<section class="panel">
+<div class="y-head">Y（ワイ）タイムライン</div>
+<div id="ytimeline"></div>
+</section>
+</main>
+<script>
+"use strict";
+// シナリオデータ（授業中に文章・選択肢を修正できるよう分離）
+const EVENTS = [
+{t:"発災直後", src:"Y投稿", tag:"spread",
+text:"「近くの動物園からライオンが逃げた！」写真付きの投稿が急速に広がっている。",
+y:{name:"○○市内速報", id:"@○○news_info", text:"○○市動物パークでライオンが脱走！付近住民は避難してください！ #ライオン脱走 #至急拡散"},
+choices:[
+{label:"すぐに拡散して注意を呼びかける", time:5, batt:2, fx:{spread:-2}, msg:"投稿は過去の無関係な写真を使ったデマだった。動物園と警察に問い合わせが殺到し、現場対応の妨げになった。"},
+{label:"発信元と日時、公式発表を確認する", time:20, batt:4, fx:{spread:2,check:2}, msg:"動物園の公式アカウントが「脱走はない」と発表していた。拡散せずに済んだ。"},
+{label:"保留して公式情報を待つ", time:10, batt:1, fx:{spread:1,check:1}, msg:"しばらくして公式がデマだと発表した。広めずに済んだ。"}]},
+{t:"発災1時間後", src:"自治体公式発表", tag:"tsunami",
+text:"公式発表：沿岸部に津波警報。対象地区に避難指示が出た。",
+altText:"公式発表：河川の水位が上昇中。対象地区に避難指示が出た。",
+y:{name:"○○市防災 公式", id:"@○○bousai", text:"避難指示を発表しました。公式情報を確認し、対象地区の方は避難してください。"},
+choices:[
+{label:"公式情報をもとにすぐ避難行動をとる", time:30, batt:2, fx:{safety:3,check:1}, msg:"命に関わる公式情報には素早く従うのが正解。安全な場所へ移動できた。"},
+{label:"本当かどうか、SNSで裏取りしてから動く", time:40, batt:6, fx:{safety:-2}, msg:"確認している間に状況が悪化し、移動が危険になった。何でも疑えばいいわけではない。"},
+{label:"様子を見る", time:30, batt:0, fx:{safety:-3}, msg:"避難が遅れ、危険な状況になった。"}]},
+{t:"発災3時間後", src:"Y投稿", tag:"spread",
+text:"「明日、もっと大きな地震が来る」と断言する予知投稿が広がっている。",
+y:{name:"市民のつぶやき", id:"@citizen_77", text:"明日もっと大きな地震が来るらしい。みんな気をつけて #地震予知"},
+choices:[
+{label:"家族や友人に転送する", time:5, batt:2, fx:{spread:-2}, msg:"地震の予知は現在の科学ではできない。不安を広めるだけになった。"},
+{label:"気象庁の発表を確認する", time:15, batt:3, fx:{check:2,spread:1}, msg:"気象庁は「日時や場所を特定した予知はできない」と発表していた。"},
+{label:"無視して備えだけ見直す", time:10, batt:0, fx:{safety:1,spread:1}, msg:"余震への備えを確認できた。"}]},
+{t:"発災6時間後", src:"知人からの転送", tag:"check",
+text:"「○○小学校で給水してます」という転送メッセージ。日時は書かれていない。",
+y:{name:"転送メッセージ", id:"", text:"○○小学校で給水してます。拡散希望"},
+choices:[
+{label:"そのまま向かう／拡散する", time:40, batt:2, fx:{safety:-1,spread:-1}, msg:"それは前日の情報で、給水は既に終了していた。古い情報に振り回された。"},
+{label:"自治体の公式発表で日時と場所を確認する", time:15, batt:3, fx:{check:2,safety:1}, msg:"最新の給水場所と時間が分かり、無駄足を避けられた。"},
+{label:"転送元にいつの情報か聞く", time:20, batt:3, fx:{check:1}, msg:"「昨日聞いた話」だと分かった。日時確認の大切さが身にしみた。"}]},
+{t:"翌日", src:"電話", tag:"fraud",
+text:"市役所を名乗る電話：「義援金を受け付けています。指定口座へ振り込んでください」",
+y:{name:"○○市防災 公式", id:"@○○bousai", text:"市が電話で義援金の振り込みを求めることはありません。"},
+choices:[
+{label:"善意で振り込む", time:10, batt:2, fx:{fraud:-3,money:-1}, msg:"詐欺だった。公的機関が電話等で義援金を求めることはない。"},
+{label:"切って、公式窓口の番号を自分で調べて確認する", time:20, batt:3, fx:{fraud:2,check:2}, msg:"市役所は「そのような電話はしていない」と回答。被害を防げた。"},
+{label:"保留して家族に相談する", time:15, batt:1, fx:{fraud:1,check:1}, msg:"相談するうちに詐欺の可能性に気づけた。"}]},
+{t:"翌日", src:"メッセージ", tag:"fraud",
+text:"被災した知人を名乗るメッセージ：「財布をなくした。今すぐ送金してほしい」",
+y:{name:"知人を名乗るアカウント", id:"", text:"財布をなくした。今すぐ送金してほしい。"},
+choices:[
+{label:"すぐ送金する", time:10, batt:2, fx:{fraud:-3,money:-1}, msg:"なりすましだった。文章が似ていても本人とは限らない。"},
+{label:"本人のいつもの連絡先へ別経路で確認する", time:20, batt:3, fx:{fraud:2,check:2}, msg:"本人は無事で、送金依頼は送っていなかった。"},
+{label:"質問を返して本人確認を試みる", time:15, batt:2, fx:{check:1}, msg:"相手は答えをはぐらかした。送金はしなかったが、別経路確認が確実だった。"}]},
+{t:"2日後", src:"訪問者", tag:"visitor",
+text:"「屋根が傷んでいます。無料点検します」と訪問者が来た。不安を煽って契約を急かす。",
+altSrc:"電話", altText:"「屋根が傷んでいます。無料点検します」という電話。不安を煽って契約を急かす。",
+y:{name:"消費者相談の案内", id:"", text:"点検商法に注意。その場で契約せず、消費者ホットライン188へ相談を。"},
+choices:[
+{label:"その場で点検・修理契約をする", time:20, batt:0, fx:{fraud:-3,money:-1}, msg:"高額な契約だった。災害に便乗した点検商法の典型。"},
+{label:"その場で決めず、複数見積もりと相談窓口を使う", time:30, batt:2, fx:{fraud:2,check:1}, msg:"消費者ホットライン188に相談し、悪質商法の手口だと分かった。"},
+{label:"断って、知り合いの業者に後日見てもらう", time:10, batt:1, fx:{fraud:1,safety:1}, msg:"急がずに済んだ。"}]},
+{t:"2日後", src:"勧誘", tag:"fraud",
+text:"「火災保険で自己負担なく修理できます。手続きは全部任せてください」という勧誘。",
+y:{name:"保険の案内", id:"", text:"修理の勧誘は、保険会社・代理店へ自分で確認してから判断しましょう。"},
+choices:[
+{label:"任せて契約する", time:15, batt:0, fx:{fraud:-2,money:-1}, msg:"高額な手数料を取られ、保険金も下りなかった。"},
+{label:"保険会社・代理店へ自分で確認してから判断する", time:25, batt:3, fx:{fraud:2,check:2}, msg:"保険会社から正しい手続きを聞けた。"},
+{label:"保留する", time:5, batt:0, fx:{fraud:1}, msg:"急かされても決めないことが防御になった。"}]},
+{t:"3日後", src:"Y投稿", tag:"spread",
+text:"「避難所は満員で入れない」という投稿。発信元は不明。",
+y:{name:"発信元不明の投稿", id:"", text:"避難所は満員で入れないらしい。 #避難所"},
+choices:[
+{label:"諦めて自宅にとどまる", time:10, batt:0, fx:{safety:-2}, msg:"実際は受け入れ可能だった。噂で避難を諦めるのは危険。"},
+{label:"公式情報と現地案内を確認する", time:15, batt:3, fx:{safety:2,check:2}, msg:"避難所の空き状況を公式に確認できた。"},
+{label:"投稿を拡散して注意喚起する", time:5, batt:2, fx:{spread:-2}, msg:"未確認情報が広がり、避難を諦める人が出た。"}]},
+{t:"3日後", src:"自治体公式発表", tag:"official",
+text:"公式発表：支援物資の配布場所と、相談窓口（消費者ホットライン188等）の案内。",
+y:{name:"○○市防災 公式", id:"@○○bousai", text:"支援物資の配布場所と相談窓口を案内します。"},
+choices:[
+{label:"公式案内を保存し、家族と共有する", time:10, batt:2, fx:{safety:1,check:1,spread:1}, msg:"一次情報を共有できた。"},
+{label:"確認せずSNSのまとめ投稿だけを信じる", time:5, batt:1, fx:{check:-1}, msg:"まとめには古い情報も混ざっていた。"}]}
+];
+const REMOTE = {
+1:{text:"公式発表：家族の住む地区に避難指示が出た。家族とはまだ連絡が取れていない。",
+choices:[
+{label:"公式情報を確認し、家族へ短いメッセージを1回だけ送る", time:15, batt:2, fx:{safety:3,check:1}, msg:"回線と電池の負担を抑えつつ、避難先の公式情報を伝えられた。"},
+{label:"何度も電話をかけ続ける", time:30, batt:6, fx:{safety:-2}, msg:"つながらない電話の繰り返しは、回線混雑と相手の電池消耗につながる。"},
+{label:"SNSの未確認の被害写真を家族に転送する", time:5, batt:2, fx:{spread:-2,check:-1}, msg:"不安を増やすだけで、避難の助けにはならなかった。"}]},
+3:{text:"「○○小学校で給水してます」という転送メッセージを、被災地の知人に送ろうとしている。日時は書かれていない。",
+choices:[
+{label:"そのまま転送する", time:5, batt:1, fx:{spread:-2,safety:-1}, msg:"前日の古い情報だった。知人を無駄足に向かわせてしまった。"},
+{label:"自治体の公式発表で日時と場所を確認してから送る", time:15, batt:3, fx:{check:2,safety:1,spread:1}, msg:"最新の給水場所と時間を、出典付きで送れた。"},
+{label:"送らずに保留する", time:5, batt:0, fx:{spread:1}, msg:"古い情報を広めずに済んだ。"}]},
+6:{text:"Yで「被災地支援」と名乗るアカウントが、個人口座への寄付を呼びかけている。公式団体の名前によく似ている。",
+choices:[
+{label:"善意ですぐ振り込む", time:10, batt:2, fx:{fraud:-3,money:-1}, msg:"偽の寄付先だった。善意のお金が被災地に届かなかった。"},
+{label:"公式団体のサイトから寄付先を確認する", time:20, batt:3, fx:{fraud:2,check:2}, msg:"本物の窓口が分かり、安全に寄付できた。"},
+{label:"投稿を拡散して寄付を呼びかける", time:5, batt:2, fx:{spread:-2,fraud:-1}, msg:"偽の寄付先を広めてしまった。"}]},
+7:{text:"「被災地の写真です」と拡散されている画像。撮影日時や場所は書かれていない。",
+choices:[
+{label:"そのまま拡散する", time:5, batt:1, fx:{spread:-2}, msg:"過去の別の災害の写真だった。現場の混乱につながった。"},
+{label:"画像検索と発信元で日時・場所を確認する", time:20, batt:3, fx:{check:2,spread:1}, msg:"古い写真だと分かり、拡散せずに済んだ。"},
+{label:"保留する", time:5, batt:0, fx:{spread:1}, msg:"未確認の画像を広めずに済んだ。"}]},
+8:{text:"「避難所は満員で入れない」という投稿。発信元は不明で、被災地の知人が避難をためらっている。",
+choices:[
+{label:"投稿をそのまま知人に転送する", time:5, batt:1, fx:{spread:-2,safety:-1}, msg:"実際は受け入れ可能だった。噂が避難を遅らせた。"},
+{label:"公式の避難所情報を確認して知人に伝える", time:15, batt:3, fx:{safety:2,check:2}, msg:"空き状況を公式情報で伝えられた。"},
+{label:"何もしない", time:5, batt:0, fx:{}, msg:"知人は判断材料を持てないままだった。"}]},
+9:{text:"公式発表：支援物資の配布場所と、相談窓口（消費者ホットライン188等）の案内。",
+choices:[
+{label:"公式案内を、出典と日時付きで家族・知人と共有する", time:10, batt:2, fx:{safety:1,check:1,spread:1}, msg:"一次情報を、古くならない形で共有できた。"},
+{label:"確認せずSNSのまとめ投稿だけを転送する", time:5, batt:1, fx:{check:-1,spread:-1}, msg:"まとめには古い情報も混ざっていた。"}]}
+};
+const NOISE = [
+{t:"発災2時間後", src:"Y投稿", tag:"spread",
+text:"昨年の台風の被害写真が「今回の地震の被害」として再び投稿されている。",
+y:{name:"過去写真の再投稿", id:"", text:"今回の地震の被害です。拡散希望"},
+choices:[
+{label:"拡散する", time:5, batt:1, fx:{spread:-2}, msg:"過去の写真だった。"},
+{label:"画像検索で日時を確認する", time:15, batt:3, fx:{check:2,spread:1}, msg:"昨年の写真だと分かった。"},
+{label:"保留する", time:5, batt:0, fx:{spread:1}, msg:"広めずに済んだ。"}]},
+{t:"翌日", src:"転送メッセージ", tag:"spread",
+text:"「今夜、支援物資が無料配布される」という出所不明の転送が回ってきた。",
+y:{name:"出所不明の転送", id:"", text:"今夜、支援物資が無料配布されます。"},
+choices:[
+{label:"拡散する", time:5, batt:1, fx:{spread:-2}, msg:"公式の案内にはなかった情報だった。"},
+{label:"自治体の公式発表と照合する", time:15, batt:3, fx:{check:2}, msg:"公式案内と違うことが分かった。"},
+{label:"保留する", time:5, batt:0, fx:{spread:1}, msg:"未確認情報を広めずに済んだ。"}]}
+];
+const DIFF = {
+easy:{label:"易しい", batt:100, note:"電池多め・情報量少なめ・擬態は分かりやすい"},
+normal:{label:"普通", batt:70, note:"電池中くらい・公式に似た名前や画像が混ざる"},
+hard:{label:"難しい", batt:40, note:"電池少なめ・情報が多く古い情報も混ざる・擬態が精巧"}
+};
+// 規制モード（配慮モード）：描写やイベントの強さを選ぶ。R15相当の描写はどのモードにも入れない。
+const REG = {
+school:{label:"学校モード", tsunami:false, visitor:false, familyLong:false, note:"津波イベントなし・訪問者は電話に置換・安否不明は短め"},
+standard:{label:"標準モード", tsunami:true, visitor:true, familyLong:false, note:"津波警報・訪問点検を含む。残酷な描写はなし"},
+training:{label:"訓練モード", tsunami:true, visitor:true, familyLong:true, note:"安否不明や資源不足が長め。判断の難しさで厳しくする"}
+};
+let S = null;
+function start(){
+const course=document.getElementById("course").value;
+const diff=document.getElementById("diff").value;
+const regKey=document.getElementById("reg").value;
+const reg={...REG[regKey],
+tsunami:document.getElementById("opt-tsunami").checked,
+visitor:document.getElementById("opt-visitor").checked,
+familyLong:document.getElementById("opt-family").checked};
+let evs=EVENTS.map((e,idx)=>{
+let ev=(course==="remote"&&REMOTE[idx])?{...e,...REMOTE[idx]}:e;
+if(ev.tag==="tsunami"&&!reg.tsunami) ev={...ev,text:ev.altText};
+if(ev.tag==="visitor"&&!reg.visitor) ev={...ev,src:ev.altSrc,text:ev.altText};
+return ev;
+});
+if(diff==="hard") evs=[...evs.slice(0,3),NOISE[0],...evs.slice(3,6),NOISE[1],...evs.slice(6)];
+S={course,diff,regKey,reg,evs,battDead:false,i:0,minutes:0,batt:DIFF[diff].batt,money:3,
+score:{safety:0,check:0,spread:0,fraud:0},log:[],history:[],quiz:null,quizI:0,quizScore:0};
+render();
+}
+function applyRegPreset(){
+const r=REG[document.getElementById("reg").value];
+document.getElementById("opt-tsunami").checked=r.tsunami;
+document.getElementById("opt-visitor").checked=r.visitor;
+document.getElementById("opt-family").checked=r.familyLong;
+}
+function fmtTime(m){const d=Math.floor(m/1440),h=Math.floor(m%1440/60),mm=m%60;
+return (d?d+"日目 ":"")+h+"時間"+(mm?mm+"分":"")+"経過";}
+function renderStats(){
+const el=document.getElementById("stats");
+if(!S){el.innerHTML='<div class="stat"><span>コース</span><span>未選択</span></div>';return;}
+const familyKnown = S.reg.familyLong? S.i>=5: S.i>=2;
+el.innerHTML=
+'<div class="stat"><span>現在地</span><span>○○市青葉区 / 自宅</span></div>'+
+'<div class="stat"><span>コース</span><span>'+(S.course==="local"?"被災地コース":"安全圏コース")+'</span></div>'+
+'<div class="stat"><span>難易度 / 配慮</span><span>'+DIFF[S.diff].label+' / '+REG[S.regKey].label+'</span></div>'+
+'<div class="stat"><span>経過時間</span><span>'+fmtTime(S.minutes)+'</span></div>'+
+'<div class="stat"><span>電池残量</span><span>'+Math.max(S.batt,0)+'%</span></div>'+
+'<div class="bar"><div style="width:'+Math.max(0,Math.min(100,S.batt))+'%"></div></div>'+
+'<div class="stat"><span>水</span><span>3日分・60%</span></div><div class="bar blue"><div style="width:60%"></div></div>'+
+'<div class="stat"><span>食料</span><span>2日分・40%</span></div><div class="bar orange"><div style="width:40%"></div></div>'+
+'<div class="stat"><span>所持金</span><span>'+["ほぼなし","少ない","普通","余裕あり"][Math.max(0,Math.min(3,S.money))]+'</span></div>'+
+'<div class="stat"><span>家族の安否</span><span>'+(familyKnown?"連絡済み":"不明")+'</span></div>'+
+'<div class="stat"><span>自宅</span><span>停電・断水あり</span></div>';
+}
+function renderY(){
+const el=document.getElementById("ytimeline");
+if(!S||S.i>=S.evs.length){el.innerHTML='<div class="y-post"><div class="body">公式情報を確認し、真偽不明の情報は拡散前に確認しましょう。</div></div>';return;}
+const y=S.evs[S.i].y;
+el.innerHTML='<div class="y-post"><div class="meta">'+y.name+' '+y.id+'</div><div class="body">'+y.text+'</div><div class="meta">♡ 12　↻ 7　💬 3　共有</div></div>'+
+'<div class="y-post"><div class="meta">○○市防災 公式 @○○bousai</div><div class="body">最新情報は市公式サイト・防災Yでご確認を。根拠のない情報の拡散はおやめください。</div></div>';
+}
+function render(msg){
+renderStats(); renderY();
+const feed=document.getElementById("feed"), act=document.getElementById("actions");
+if(!S){
+feed.innerHTML='<div class="feed-item"><div class="body">同じ地震を、被災地にいる立場と、安全圏から支援しようとする立場の2コースで体験します。コース・難易度・配慮モードを選んで開始してください。</div></div>';
+act.innerHTML=
+'<label>コース</label><select id="course"><option value="local">被災地コース</option><option value="remote">安全圏コース</option></select>'+
+'<label>難易度（電池・情報量・擬態レベル）</label><select id="diff">'+
+Object.keys(DIFF).map(k=>'<option value="'+k+'">'+DIFF[k].label+'：'+DIFF[k].note+'</option>').join("")+'</select>'+
+'<label>配慮モード（規制モード）</label><select id="reg" onchange="applyRegPreset()">'+
+Object.keys(REG).map(k=>'<option value="'+k+'">'+REG[k].label+'：'+REG[k].note+'</option>').join("")+'</select>'+
+'<label class="check"><input type="checkbox" id="opt-tsunami"> 津波イベントを含める</label>'+
+'<label class="check"><input type="checkbox" id="opt-visitor"> 訪問者イベントを含める（外すと電話に置換）</label>'+
+'<label class="check"><input type="checkbox" id="opt-family"> 家族の安否不明を長くする</label>'+
+'<p class="note">R15相当の残酷・性的・暴力的な描写は、どのモードにも入れていません。被災体験を思い出してつらくなる場合は、無理せず中止してください。実在の被災者・団体・電話番号・写真は使っていません。</p>'+
+'<button class="primary" onclick="start()">開始する</button>';
+applyRegPreset();
+return;
+}
+if(msg){
+feed.innerHTML='<div class="feed-item"><div class="body">'+msg+'</div></div>'+
+(S.log.length?'<div class="log">'+S.log.map(x=>"・"+x).join("<br>")+'</div>':"");
+act.innerHTML='<div class="commands"><button class="primary" onclick="render()">次の情報へ</button></div>';
+return;
+}
+if(S.i>=S.evs.length){finish(feed,act);return;}
+const e=S.evs[S.i];
+const frame=S.course==="remote"
+?"（安全圏コース：被災地の外から支援しようとしています。拡散や問い合わせが現場の負担にならないかも考えてください）"
+:"（被災地コース：自分と家族の安全、電池、所持金を守りながら判断してください）";
+feed.innerHTML='<div class="feed-item"><div class="meta">'+e.t+' ／ '+e.src+'</div><div class="body">'+e.text+'</div><div class="meta">'+frame+'</div></div>';
+act.innerHTML='<div class="commands">'+e.choices.map((c,j)=>
+'<button onclick="choose('+j+')">'+c.label+'<span class="cost">時間 +'+c.time+'分 ／ 電池 -'+c.batt+'%</span></button>').join("")+'</div>';
+}
+function choose(j){
+const e=S.evs[S.i], c=e.choices[j];
+S.minutes+=c.time; S.batt-=c.batt;
+for(const k in c.fx){if(k==="money")S.money+=c.fx[k];else S.score[k]=(S.score[k]||0)+c.fx[k];}
+S.log.push(e.t+"："+c.label);
+S.history.push({tag:e.tag,fx:c.fx,label:c.label});
+S.i++;
+let msg=c.msg;
+if(S.batt<=0&&!S.battDead){S.battDead=true;msg+=" 電池が切れてしまった。確認や連絡の手段が限られる。";S.score.check-=1;}
+render(msg);
+}
+function axis(v){return Math.max(0,Math.min(100,Math.round((v+6)/14*100)));}
+// 結果に合わせた再確認クイズ：自分の選択の弱い観点から出題する
+function makeQuiz(){
+const q=[];
+const badSpread=S.history.some(h=>(h.fx.spread||0)<0);
+const badFraud=S.history.some(h=>(h.fx.fraud||0)<0);
+const badSafety=S.history.some(h=>(h.fx.safety||0)<0);
+const lowCheck=S.score.check<=2;
+if(badSpread)q.push({q:"別の場所で「橋が崩れた」という写真付き投稿が広がっています。拡散する前にまず確認すべきことは？",
+opts:["投稿の勢いと拡散数","発信元・日時と、公的機関や報道の発表","写真の迫力"],a:1,
+why:"あなたはゲーム中に未確認情報を広める選択をしました。発信元・日時・一次情報の確認が先です。"});
+if(badFraud)q.push({q:"災害後に「今すぐ契約すれば安くなる」と急かされたら、まずどうする？",
+opts:["その場で契約する","その場で決めず、家族や相談窓口（188／#9110）に確認する","相手の名刺だけもらって契約する"],a:1,
+why:"あなたはゲーム中に支払い・契約で損をする選択をしました。急かされても決めないことが防御になります。"});
+if(badSafety)q.push({q:"自治体から避難指示が出ました。SNSでは反対の噂も流れています。どうする？",
+opts:["噂の裏取りが終わるまで待つ","命に関わる公式情報として、まず避難行動をとる","噂を拡散して様子を見る"],a:1,
+why:"真偽不明の情報は確認してから広め、命に関わる公式情報には素早く従う。この使い分けが核です。"});
+if(lowCheck||S.batt<=10)q.push({q:"電池が残り少ないとき、優先すべき確認はどれ？",
+opts:["気になる投稿を全部見る","家族の安否と、公式の避難・給水情報だけに絞る","動画を何本も見る"],a:1,
+why:"確認にも電池と時間がかかります。全部ではなく、命と生活に直結する情報から確認します。"});
+q.push({q:"給水場所の転送メッセージを受け取りました。送る前に確認すべきことは？",
+opts:["転送した人の善意","情報の日時と、自治体の公式発表","文字の大きさ"],a:1,
+why:"古い情報の転送は無駄足や混乱の原因になります。日時と公式発表を確認します。"});
+q.push({q:"知人を名乗る送金依頼が来ました。確実な確認方法は？",
+opts:["文章が本人らしいか見る","本人のいつもの連絡先へ別経路で確認する","少額だけ送る"],a:1,
+why:"なりすましは文章を似せられます。別経路確認が確実です。"});
+return q.slice(0,5);
+}
+function finish(feed,act){
+const labels=S.course==="local"
+?[["安全確保","safety"],["情報確認","check"],["拡散抑制","spread"],["詐欺回避","fraud"]]
+:[["現場負担への配慮","safety"],["情報確認","check"],["拡散抑制","spread"],["寄付・詐欺回避","fraud"]];
+feed.innerHTML='<div class="result"><div class="body">3日間が終わりました。勝ち負けではなく、判断の傾向を振り返ります。</div>'+
+labels.map(([n,k])=>'<h3>'+n+'（'+axis(S.score[k])+'）</h3><div class="bar"><div style="width:'+axis(S.score[k])+'%"></div></div>').join("")+
+'<h3>行動タイムライン</h3><div class="log">'+S.log.map(x=>"・"+x).join("<br>")+'</div></div>';
+act.innerHTML='<div class="commands"><button class="primary" onclick="startQuiz()">自分の選択を再確認クイズで振り返る</button>'+
+'<button onclick="S=null;render()">もう一度（コースを変えて比較）</button></div>';
+}
+function startQuiz(){S.quiz=makeQuiz();S.quizI=0;S.quizScore=0;renderQuiz();}
+function renderQuiz(msg){
+renderStats(); renderY();
+const feed=document.getElementById("feed"), act=document.getElementById("actions");
+if(msg){feed.innerHTML='<div class="feed-item"><div class="body">'+msg+'</div></div>';
+act.innerHTML='<div class="commands"><button class="primary" onclick="renderQuiz()">次の問題へ</button></div>';return;}
+if(S.quizI>=S.quiz.length){
+feed.innerHTML='<div class="result"><div class="body">再確認クイズは '+S.quizScore+' / '+S.quiz.length+' 問正解でした。</div>'+
+'<h3>次に災害が起きたときの確認チェックリスト</h3><div class="log">・発信元と日時を確認する<br>・公的機関・報道・ファクトチェックと照合する<br>・画像は過去のものではないか確認する<br>・送金・契約はその場で決めず、別経路・相談窓口（188／#9110）で確認する<br>・命に関わる公式情報には素早く従う</div></div>';
+act.innerHTML='<div class="commands"><button class="primary" onclick="S=null;render()">もう一度（コースを変えて比較）</button></div>';
+return;
+}
+const q=S.quiz[S.quizI];
+feed.innerHTML='<div class="feed-item"><div class="meta">再確認クイズ '+(S.quizI+1)+' / '+S.quiz.length+'</div><div class="quiz-q">'+q.q+'</div></div>';
+act.innerHTML='<div class="commands">'+q.opts.map((o,j)=>'<button onclick="answerQuiz('+j+')">'+o+'</button>').join("")+'</div>';
+}
+function answerQuiz(j){
+const q=S.quiz[S.quizI];
+const ok=j===q.a;
+if(ok)S.quizScore++;
+S.quizI++;
+renderQuiz((ok?"正解です。":"惜しいです。正解は「"+q.opts[q.a]+"」でした。")+"<br>"+q.why);
+}
+render();
+</script>
+</body>
+</html>
